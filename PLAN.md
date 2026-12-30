@@ -137,14 +137,14 @@ NodessaDB/
 
 **目标**：先有"感觉"，用最笨的方式让一条查询从输入走到输出。
 
-- [ ] `cargo new` 建 workspace 与 `nodessa-types`、`nodessa-parser`、`nodessa-executor`、`nodessa-cli` 空壳
-- [ ] `Value` 枚举：`Null, Bool, Int64, Float64, String, Node(id), Edge(id)`；`DataType` 枚举
-- [ ] 只支持两条语句的内存版实现：
+- [x] `cargo new` 建 workspace 与 `nodessa-types`、`nodessa-parser`、`nodessa-executor`、`nodessa-cli` 空壳
+- [x] `Value` 枚举：`Null, Bool, Int64, Float64, String, Node(id), Edge(id)`；`DataType` 枚举
+- [x] 只支持两条语句的内存版实现：
   - `CREATE (n:Person {name: 'Alice', age: 30})`
   - `MATCH (n:Person) RETURN n.name, n.age`
-- [ ] CLI：逐行读入，打印表格结果
-- [ ] 建立 ADR 目录，写第 1 篇：为什么是嵌入式 + 强类型属性图
-- [ ] 写下 v0.1 范围与扩展方向清单（`docs/backlog.md`，扩展方向见第 10 节）
+- [x] CLI：逐行读入，打印表格结果
+- [x] 建立 ADR 目录，写第 1 篇：为什么是嵌入式 + 强类型属性图
+- [x] 写下 v0.1 范围与扩展方向清单（`docs/backlog.md`，扩展方向见第 10 节）
 
 **验收**：`cargo run -p nodessa-cli` 输入两条语句，输出 `Alice | 30`；`cargo test` 全绿。
 **参考**：CMU 15-445 Lecture 1–2（数据库 vs 文件系统、关系模型）。
@@ -157,24 +157,24 @@ NodessaDB/
 
 **任务**
 
-- [ ] `FileManager`：打开/扩展数据库文件；读/写 4 KB 对齐页；`fsync` 封装
-- [ ] `Page`：页头（页类型、page_id、LSN、校验和、slot 数）+ 页体
-- [ ] `BufferPool`：frame 表、page 表、pin/unpin、脏页标记、LRU/Clock 淘汰、按需刷盘
-- [ ] 页类型：meta page（根页号、版本、页大小、checkpoint LSN）、slotted data page、free-space map
-- [ ] slotted page：变长记录的插入/读取/删除（页内空闲空间整理）
-- [ ] `WAL`：记录格式（LSN、txn_id、type、payload、prev_lsn）、`begin/commit/abort`、append + `fsync`
-- [ ] **Write-Ahead 规则**：提交前日志落盘；脏页落盘前对应日志必须已落盘（page LSN ≤ flushed LSN）
-- [ ] 恢复 v1（简单版）：启动时从最近 checkpoint 重放 redo 日志；提交点由 commit 记录原子性决定
-- [ ] checkpoint：刷脏页 → 写 checkpoint 记录 → 更新 meta page；日志截断
-- [ ] 文件锁，防止两个进程打开同一个库
+- [x] `FileManager`：打开/扩展数据库文件；读/写 4 KB 对齐页；`fsync` 封装
+- [x] `Page`：页头（页类型、page_id、LSN、校验和、slot 数）+ 页体
+- [x] `BufferPool`：frame 表、page 表、pin/unpin、脏页标记、LRU/Clock 淘汰、按需刷盘
+- [x] 页类型：meta page（根页号、版本、页大小、checkpoint LSN）、slotted data page、free-space map
+- [x] slotted page：变长记录的插入/读取/删除（页内空闲空间整理）
+- [x] `WAL`：记录格式（LSN、txn_id、type、payload、prev_lsn）、`begin/commit/abort`、append + `fsync`
+- [x] **Write-Ahead 规则**：提交前日志落盘；脏页落盘前对应日志必须已落盘（page LSN ≤ flushed LSN）
+- [x] 恢复 v1（简单版）：启动时从最近 checkpoint 重放 redo 日志；提交点由 commit 记录原子性决定
+- [x] checkpoint：刷脏页 → 写 checkpoint 记录 → 更新 meta page；日志截断
+- [x] 文件锁，防止两个进程打开同一个库
 
-**交付物**：`nodessa-storage` 通过独立的 KV 风格测试（给一个 key/value，重启后可读）；`docs/adr/0002-wal-and-recovery.md`。
+**交付物**：`nodessa-storage` 通过独立的 KV 风格测试（给一个 key/value，重启后可读）；`docs/adr/0004-wal-and-recovery.md`（ADR 0002/0003 已用于命名与许可证，WAL 决策顺延为 0004）。
 
 **验收**
 
-- [ ] 单元测试：slotted page 插删 10 万条随机记录，编码/解码用 `proptest` 往返验证
-- [ ] **崩溃测试**：子进程循环"开库→随机事务提交→随机被强杀"，父进程检查重启后：已返回的提交全部存在，未提交的完全不出现。至少 2000 轮 0 失败
-- [ ] 页校验和能检测出被改坏的页
+- [x] 单元测试：slotted page 插删 10 万条随机记录，编码/解码用 `proptest` 往返验证
+- [x] **崩溃测试**：子进程循环"开库→随机事务提交→随机被强杀"，父进程检查重启后：已返回的提交全部存在，未提交的完全不出现。至少 2000 轮 0 失败
+- [x] 页校验和能检测出被改坏的页
 
 **参考**：CMU 15-445（Buffer Pool、WAL、ARIES 部分）；《Database Internals》第 3–4、11–13 章；SQLite WAL 文档；ARIES 论文（Mohan et al., 1992，先读思想，不必一次做全 undo + CLR）。
 

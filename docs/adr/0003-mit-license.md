@@ -18,7 +18,9 @@
 ## 当前检查结果（2026-12-30）
 
 - 运行时代码为从零编写，无第三方源码、资源文件、图片或字体；仓库内没有其它许可证声明
-- `Cargo.lock` 中只有 workspace 内的 8 个 crate，当前没有外部依赖
+- 阶段 0 时 `Cargo.lock` 中只有 workspace 内的 8 个 crate；阶段 1 为了属性测试与崩溃测试临时文件，
+  在 `dev-dependencies` 中启用了 `proptest` 与 `tempfile`（均为 MIT OR Apache-2.0），
+  它们不进入运行时依赖；核心存储引擎仍只使用 `std` 手写 CRC32C、页缓存与 WAL
 - 文档中提及 Kùzu / LadybugDB、Neo4j、SQLite、PostgreSQL、DuckDB 等同类项目仅作事实性
   介绍、对比与参考阅读链接，未复制其代码或大段文本
 - `PLAN.md` 中列出的计划依赖均为 MIT 兼容的双许可证：

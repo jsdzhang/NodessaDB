@@ -1,11 +1,22 @@
 //! Page-based single-file storage engine.
 //!
-//! Planned modules (stages 1-2):
-//! - `page`: 4 KB page layout, slotted data pages, checksums
-//! - `pager`: file manager, page read/write, fsync
-//! - `buffer_pool`: frame table, pin counts, clock/LRU eviction
-//! - `wal`: write-ahead log records, append, flush, checkpoints
-//! - `recovery`: redo replay and crash recovery
-//! - `heap`: heap files, row records, catalog
-//!
-//! Skeleton only for now: no storage engine is implemented yet.
+//! Stage 1 building blocks:
+//! - [`checksum`]: from-scratch CRC32C used by pages and WAL frames
+//! - [`page`]: 4 KB page layout, meta page, slotted data page, free-space map
+//! - [`file`]: database file access, page reads/writes, fsync and file locking
+//! - [`buffer_pool`]: frame table, pin counts, dirty flags, Clock eviction
+//! - [`wal`]: write-ahead log frames, append, fsync and torn-tail repair
+//! - [`storage`]: transactions, write-ahead rule, redo recovery, checkpointing
+//!   and a small key/value facade used to exercise the engine
+
+pub mod buffer_pool;
+pub mod checksum;
+pub mod error;
+pub mod file;
+pub mod page;
+pub mod storage;
+pub mod wal;
+
+pub use error::StorageError;
+pub use page::{Meta, PAGE_SIZE, Page, PageType};
+pub use storage::Storage;

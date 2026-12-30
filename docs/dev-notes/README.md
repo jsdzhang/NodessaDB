@@ -25,3 +25,4 @@
 | 编号 | 主题 | 阶段 | 日期 | 状态 |
 |---|---|---|---|---|
 | [0001](0001-stage0-vertical-slice.md) | 阶段 0 竖切：内存版 CREATE / MATCH 与 CLI 表格输出 | 0 | 2026-12-30 | 完成 |
+| [0002](0002-stage1-storage-engine.md) | 阶段 1：页式存储引擎、Buffer Pool、WAL 与恢复 v1 | 1 | 2026-12-30 | 完成 |
