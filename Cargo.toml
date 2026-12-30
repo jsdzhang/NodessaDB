@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+license = "MIT"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.dependencies]
+# 计划允许的非核心依赖，真正用到时再启用：
+# thiserror = "2"
+# clap = { version = "4", features = ["derive"] }
+# crc32c = "0.6"
+# proptest = "1"
+# criterion = "0.7"
+# tempfile = "3"
