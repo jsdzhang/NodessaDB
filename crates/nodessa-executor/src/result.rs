@@ -1,6 +1,7 @@
 //! Structured results returned by the executor.
 
-use nodessa_types::{NodeId, Value};
+use nodessa_storage::TableKind;
+use nodessa_types::{EdgeId, NodeId, TableId, Value};
 
 /// A materialized query result: column names plus rows of values.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,8 +19,24 @@ pub enum ExecutionResult {
     Created {
         /// Label of the created node.
         label: String,
-        /// Synthetic identifier assigned to the node.
+        /// Physical identifier assigned to the node.
         node_id: NodeId,
+    },
+    /// A relationship was created.
+    CreatedEdge {
+        /// Type name of the created relationship.
+        rel_type: String,
+        /// Physical identifier assigned to the relationship.
+        edge_id: EdgeId,
+    },
+    /// A node or relationship table was created.
+    TableCreated {
+        /// Whether this is a node or relationship table.
+        kind: TableKind,
+        /// Table name.
+        name: String,
+        /// Catalog id assigned to the table.
+        table_id: TableId,
     },
     /// A query produced a result table.
     Rows(QueryResult),

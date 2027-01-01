@@ -21,6 +21,11 @@ pub enum TokenKind {
     Comma,
     Dot,
     Semicolon,
+    LBracket,
+    RBracket,
+    Minus,
+    Less,
+    Greater,
     Eof,
 }
 
@@ -78,10 +83,30 @@ pub fn tokenize(input: &str) -> Result<Vec<Token>, ParseError> {
                 lexer.bump();
                 TokenKind::Semicolon
             }
+            '[' => {
+                lexer.bump();
+                TokenKind::LBracket
+            }
+            ']' => {
+                lexer.bump();
+                TokenKind::RBracket
+            }
+            '<' => {
+                lexer.bump();
+                TokenKind::Less
+            }
+            '>' => {
+                lexer.bump();
+                TokenKind::Greater
+            }
             '\'' | '"' => lexer.lex_string(ch)?,
             c if c.is_ascii_digit() => lexer.lex_number()?,
             '-' if matches!(lexer.peek_nth(1), Some(c) if c.is_ascii_digit()) => {
                 lexer.lex_number()?
+            }
+            '-' => {
+                lexer.bump();
+                TokenKind::Minus
             }
             c if is_ident_start(c) => lexer.lex_ident(ch),
             other => {

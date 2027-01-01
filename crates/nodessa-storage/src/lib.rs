@@ -13,10 +13,16 @@ pub mod buffer_pool;
 pub mod checksum;
 pub mod error;
 pub mod file;
+pub mod graph;
 pub mod page;
+pub mod row;
 pub mod storage;
 pub mod wal;
 
 pub use error::StorageError;
+pub use graph::{
+    Direction, EdgeRecord, GraphStore, Neighbor, NodeRecord, StoreStats, TableKind, TableSchema,
+};
 pub use page::{Meta, PAGE_SIZE, Page, PageType};
+pub use row::{ColumnSchema, decode_row, encode_row};
 pub use storage::Storage;

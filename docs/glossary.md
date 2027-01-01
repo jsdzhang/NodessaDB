@@ -21,12 +21,17 @@
 | slot / 槽位 | Slot | slotted page 中指向一条记录的目录项，通常保存记录在页内的偏移和长度。 | 每项 `(offset: u16, len: u16)`；`offset == 0` 表示已删除或空闲。 |
 | slot 复用 | Slot Reuse | 插入新记录时优先使用已删除的 slot，避免 slot 目录无限增长。 | `free_slot()` 查找第一个 `offset == 0` 的 slot。 |
 | compaction / 页内整理 | Page Compaction | 把页内仍存活的记录重新紧凑排列，回收删除留下的空洞。 | `Page::compact()` 按 slot 顺序把 live 记录压紧到页尾，slot 编号保持不变（偏移会更新）。 |
-| 页链 | Page Chain | 用每页的 `next_page` 指针把多个数据页串成单向链表。 | 阶段 1 的 KV 门面用 `meta.root_page` + `next_page` 组织数据页；阶段 2 会被堆文件/邻接结构替换。 |
+| 页链 | Page Chain | 用每页的 `next_page` 指针把多个数据页串成单向链表。 | 阶段 1 的 KV 门面用 `meta.root_page` + `next_page` 组织数据页；阶段 2 的堆文件页链、Catalog 页链、邻接桶链也使用同一机制。 |
 | FSM | Free Space Map，空闲空间映射 | 记录各数据页还有多少空闲空间的辅助结构，用来快速找到能插入记录的页。 | 单独的 `FreeSpaceMap` 页，条目为 `(page_id: u32, free_bytes: u16)`，按 `page_id` 排序；单页容量约 1012 条，满后回退扫描页链。 |
 | free space / 连续空闲空间 | Free Space | 页内尚未被 slot 目录或记录占用的空间。 | `free_contiguous()` 返回 slot 目录末端到最低 live 记录偏移之间的连续字节数。 |
 | heap file / 堆文件 | Heap File | 以页/槽位组织、不保证记录排序的表数据文件，记录通过 RID 定位。 | 阶段 2 实现节点表/边表时使用。 |
 | RID | Record Identifier，记录标识 | 一条记录在存储中的物理位置，通常为 `(page_id, slot_id)`。 | 阶段 2 的 `NodeId = (table_id, page_id, slot_id)` 采用这一思路。 |
-| Catalog / 目录 | Catalog / Data Dictionary | 存放表结构、列类型、主键、table_id 等系统元数据的机制。 | 计划在阶段 2 实现，持久化在系统页中并随事务更新。 |
+| Catalog / 目录 | Catalog / Data Dictionary | 存放表结构、列类型、主键、table_id 等系统元数据的机制。 | 阶段 2 已实现：page 1 的页链中保存每张表的 schema 记录，随事务/WAL 持久化。 |
+| 行编码 | Row Encoding | 把一行属性值按表 schema 序列化为紧凑二进制字节串的格式。 | `row.rs`：null bitmap → 定长字段 → varint 长度变长字符串，设计见 ADR 0005。 |
+| MessagePack | MessagePack 序列化格式 | 一种自描述、跨语言的二进制序列化格式，每个值带类型 tag。 | 行编码的对比方案（未采用，见 ADR 0005）。 |
+| 目录页 | Directory Page | 页体为固定宽度 `u32` 数组的页，用于保存大量页号映射。 | `PageType::Directory`，每页 1018 项；阶段 2 用作邻接哈希目录页。 |
+| 邻接桶 | Adjacency Hash Bucket | 按节点哈希把同一类邻接分桶，每个桶保存若干邻接项，用于快速按节点定位边列表。 | 阶段 2 邻接 v1：每个关系表出/入方向各 16,384 个桶，桶内为 slotted 页链。 |
+| 页镜像 / 页补丁 | Page Image / Page Patch | WAL 重做记录中保存整页内容或相对旧页的最小字节差异。 | 阶段 2 `GraphStore` 对新页写全页镜像、对已有页写字节补丁，恢复时套回页面并校验 checksum。 |
 
 ## 2. WAL、事务与恢复
 

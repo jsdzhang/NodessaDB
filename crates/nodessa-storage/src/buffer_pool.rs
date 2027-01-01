@@ -138,6 +138,38 @@ impl BufferPool {
         self.frames[frame].ref_bit = true;
     }
 
+    /// Returns frame indices of dirty pages belonging to the active
+    /// transaction, ordered by page id. Graph-store commits log these pages.
+    pub fn uncommitted_dirty_frames(&self) -> Vec<usize> {
+        let mut frames: Vec<(u32, usize)> = self
+            .frames
+            .iter()
+            .enumerate()
+            .filter_map(|(index, frame)| {
+                if frame.dirty && frame.uncommitted {
+                    frame.page_id.map(|page_id| (page_id, index))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        frames.sort_unstable();
+        frames.into_iter().map(|(_, index)| index).collect()
+    }
+
+    /// Overwrites a cached frame with a recovered page image and marks it
+    /// dirty and committed. Returns `false` if the page was not cached.
+    pub fn replace_cached_page(&mut self, page_id: u32, page: Page) -> bool {
+        if let Some(&frame) = self.page_table.get(&page_id) {
+            self.frames[frame].page = page;
+            self.frames[frame].dirty = true;
+            self.frames[frame].uncommitted = false;
+            self.frames[frame].ref_bit = true;
+            return true;
+        }
+        false
+    }
+
     /// Removes a frame from the table and resets it (used to undo page
     /// allocations during transaction rollback).
     pub fn remove_page(&mut self, page_id: u32) {

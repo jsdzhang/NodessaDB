@@ -11,4 +11,5 @@ workspace = true
 
 [dependencies]
 nodessa-parser = { path = "../nodessa-parser" }
+nodessa-storage = { path = "../nodessa-storage" }
 nodessa-types = { path = "../nodessa-types" }

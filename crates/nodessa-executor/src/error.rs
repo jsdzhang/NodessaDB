@@ -3,6 +3,7 @@
 use std::fmt;
 
 use nodessa_parser::ParseError;
+use nodessa_storage::StorageError;
 
 /// Error returned by [`crate::Session`] methods.
 #[derive(Debug, Clone, PartialEq)]
@@ -15,6 +16,14 @@ pub enum ExecError {
     UnknownVariable(String),
     /// A write statement was passed to the read-only `Session::query`.
     NotAQuery,
+    /// The storage / graph layer rejected the operation or failed with I/O.
+    Storage(String),
+}
+
+impl From<StorageError> for ExecError {
+    fn from(err: StorageError) -> Self {
+        Self::Storage(err.to_string())
+    }
 }
 
 impl fmt::Display for ExecError {
@@ -30,6 +39,7 @@ impl fmt::Display for ExecError {
             ExecError::NotAQuery => {
                 f.write_str("statement is not a read-only query; use `Session::execute` instead")
             }
+            ExecError::Storage(message) => f.write_str(message),
         }
     }
 }

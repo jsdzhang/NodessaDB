@@ -9,36 +9,56 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 
-use nodessa_executor::{ExecutionResult, QueryResult, Session};
+use nodessa_executor::{ExecutionResult, QueryResult, Session, TableKind};
 use nodessa_types::Value;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() -> ExitCode {
-    let mut args = env::args().skip(1);
-    match args.next().as_deref() {
-        None => repl(),
-        Some("-h" | "--help") => {
-            print_help();
-            ExitCode::SUCCESS
-        }
-        Some("-V" | "--version") => {
-            println!("nodessa {VERSION}");
-            ExitCode::SUCCESS
-        }
-        Some(path) if !path.starts_with('-') => {
-            if let Some(extra) = args.next() {
-                eprintln!("nodessa: unexpected argument `{extra}`");
-                ExitCode::from(2)
-            } else {
-                run_file(path)
+    let args: Vec<String> = env::args().skip(1).collect();
+    let mut db: Option<String> = None;
+    let mut script: Option<String> = None;
+    let mut index = 0usize;
+    while index < args.len() {
+        match args[index].as_str() {
+            "-h" | "--help" => {
+                print_help();
+                return ExitCode::SUCCESS;
+            }
+            "-V" | "--version" => {
+                println!("nodessa {VERSION}");
+                return ExitCode::SUCCESS;
+            }
+            "--db" => {
+                index += 1;
+                if index >= args.len() {
+                    eprintln!("nodessa: `--db` requires a database path");
+                    return ExitCode::from(2);
+                }
+                if db.is_some() {
+                    eprintln!("nodessa: `--db` may only be given once");
+                    return ExitCode::from(2);
+                }
+                db = Some(args[index].clone());
+            }
+            other if other.starts_with('-') => {
+                eprintln!("nodessa: unknown option `{other}`");
+                eprintln!("Try `nodessa --help` for usage.");
+                return ExitCode::from(2);
+            }
+            path => {
+                if script.is_some() {
+                    eprintln!("nodessa: unexpected argument `{path}`");
+                    return ExitCode::from(2);
+                }
+                script = Some(path.to_owned());
             }
         }
-        Some(other) => {
-            eprintln!("nodessa: unknown option `{other}`");
-            eprintln!("Try `nodessa --help` for usage.");
-            ExitCode::from(2)
-        }
+        index += 1;
+    }
+    match script {
+        Some(path) => run_file(&path, db.as_deref()),
+        None => repl(db.as_deref()),
     }
 }
 
@@ -48,29 +68,53 @@ fn print_help() {
 nodessa {VERSION} - embedded property graph database
 
 USAGE:
-    nodessa                 Start the interactive REPL
-    nodessa <FILE>          Execute a line-oriented script file
-    nodessa -h, --help      Show this help
-    nodessa -V, --version   Show the version
+    nodessa [--db <PATH>]                 Start the interactive REPL
+    nodessa [--db <PATH>] <FILE>          Execute a line-oriented script file
+    nodessa -h, --help                    Show this help
+    nodessa -V, --version                 Show the version
+
+OPTIONS:
+    --db <PATH>         Open/create a persistent database file (default: ephemeral)
 
 REPL COMMANDS:
     .help               Show this help
     .exit, .quit        Leave the REPL
 
-SUPPORTED CYPHER (stage 0, in-memory only):
+SUPPORTED CYPHER (stage 2 subset):
+    CREATE NODE TABLE Name (col TYPE, ..., PRIMARY KEY (col))
+    CREATE REL TABLE Name (FROM Src TO Dst, col TYPE, ...)
     CREATE (n:Label {{prop: literal, ...}})
+    CREATE (a:Label {{...}})-[r:Rel {{...}}]->(b:Label {{...}})
     MATCH (n:Label) RETURN n.prop, ...
+    MATCH (a:Label)-[r:Rel]->(b:Label) RETURN a.prop, r.prop, b.prop, ...
+    MATCH (a:Label)<-[r:Rel]-(b:Label) RETURN a.prop, b.prop, ...
 
+Column types: BOOL, INT64, FLOAT64, STRING.
 Literals: 'text', \"text\", integers, floats, true, false, null.
-Data lives in memory for the current process and is lost on exit."
+Without --db, data lives in a temporary database and is lost on exit."
     );
 }
 
-fn repl() -> ExitCode {
+fn open_session(db: Option<&str>) -> Result<Session, String> {
+    match db {
+        Some(path) => {
+            Session::open(path).map_err(|err| format!("cannot open database `{path}`: {err}"))
+        }
+        None => Ok(Session::new()),
+    }
+}
+
+fn repl(db: Option<&str>) -> ExitCode {
     println!("nodessa {VERSION} - type .help for commands, .exit to quit");
     let stdin = io::stdin();
     let mut stdout = io::stdout();
-    let mut session = Session::new();
+    let mut session = match open_session(db) {
+        Ok(session) => session,
+        Err(message) => {
+            eprintln!("nodessa: {message}");
+            return ExitCode::from(1);
+        }
+    };
     let mut line = String::new();
     loop {
         if write!(stdout, "nodessa> ").is_err() || stdout.flush().is_err() {
@@ -80,6 +124,7 @@ fn repl() -> ExitCode {
         match stdin.lock().read_line(&mut line) {
             Ok(0) => {
                 println!();
+                let _ = session.checkpoint();
                 return ExitCode::SUCCESS;
             }
             Ok(_) => {
@@ -88,7 +133,10 @@ fn repl() -> ExitCode {
                     continue;
                 }
                 match input {
-                    ".exit" | ".quit" => return ExitCode::SUCCESS,
+                    ".exit" | ".quit" => {
+                        let _ = session.checkpoint();
+                        return ExitCode::SUCCESS;
+                    }
                     ".help" => {
                         print_help();
                         continue;
@@ -113,10 +161,16 @@ fn repl() -> ExitCode {
     }
 }
 
-fn run_file(path: &str) -> ExitCode {
+fn run_file(path: &str, db: Option<&str>) -> ExitCode {
     match fs::read_to_string(path) {
         Ok(script) => {
-            let mut session = Session::new();
+            let mut session = match open_session(db) {
+                Ok(session) => session,
+                Err(message) => {
+                    eprintln!("nodessa: {message}");
+                    return ExitCode::from(1);
+                }
+            };
             for (index, line) in script.lines().enumerate() {
                 let input = line.trim();
                 if input.is_empty() || input.starts_with("//") {
@@ -135,6 +189,7 @@ fn run_file(path: &str) -> ExitCode {
                     }
                 }
             }
+            let _ = session.checkpoint();
             ExitCode::SUCCESS
         }
         Err(err) => {
@@ -151,6 +206,19 @@ fn print_result(result: &ExecutionResult) -> io::Result<()> {
         ExecutionResult::Created { label, node_id } => {
             writeln!(out, "Created 1 node `{label}` ({node_id})")
         }
+        ExecutionResult::CreatedEdge { rel_type, edge_id } => {
+            writeln!(out, "Created 1 edge `{rel_type}` ({edge_id})")
+        }
+        ExecutionResult::TableCreated {
+            kind,
+            name,
+            table_id,
+        } => match kind {
+            TableKind::Node => writeln!(out, "Created node table `{name}` (table {})", table_id.0),
+            TableKind::Rel => {
+                writeln!(out, "Created rel table `{name}` (table {})", table_id.0)
+            }
+        },
         ExecutionResult::Rows(query) => write_table(&mut out, query),
     }
 }

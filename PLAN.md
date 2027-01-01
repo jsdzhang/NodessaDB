@@ -188,21 +188,21 @@ NodessaDB/
 
 **任务**
 
-- [ ] Catalog：系统表记录 node/rel table 的 schema、列类型、主键列、table_id；持久化在系统页中，随事务更新
-- [ ] 行编码：定长 + 变长字段的紧凑二进制格式（自己设计，写 ADR：为什么不是 MessagePack）
-- [ ] NodeId = (table_id, page_id, slot_id)，8–12 字节；EdgeId 同理
-- [ ] 节点表堆文件：插入、按 NodeId 取行、全表顺序扫描
-- [ ] 边表：边记录 `(src NodeId, dst NodeId, props...)` 存堆文件
-- [ ] **邻接存储 v1**：按 `(rel_table, src)` 组织的出边列表 + 按 `(rel_table, dst)` 的入边列表；先做简单实现（每节点邻接页链或排序数组页），支持按方向取邻居
-- [ ] 主键约束检查（唯一索引可先用排序检查或简单哈希）
+- [x] Catalog：系统表记录 node/rel table 的 schema、列类型、主键列、table_id；持久化在系统页中，随事务更新
+- [x] 行编码：定长 + 变长字段的紧凑二进制格式（自己设计，写 ADR：为什么不是 MessagePack）
+- [x] NodeId = (table_id, page_id, slot_id)，8–12 字节；EdgeId 同理
+- [x] 节点表堆文件：插入、按 NodeId 取行、全表顺序扫描
+- [x] 边表：边记录 `(src NodeId, dst NodeId, props...)` 存堆文件
+- [x] **邻接存储 v1**：按 `(rel_table, src)` 组织的出边列表 + 按 `(rel_table, dst)` 的入边列表；先做简单实现（每节点邻接页链或排序数组页），支持按方向取邻居
+- [x] 主键约束检查（唯一索引可先用排序检查或简单哈希）
 
 **交付物**：`CREATE NODE/REL TABLE`、`CREATE` 写入、`MATCH (n:T)` 全表扫、`MATCH (a)-[r:R]->(b)` 单跳扩展跑通，重启后数据仍在。
 
 **验收**
 
-- [ ] 插入 100 万节点 + 500 万边，重启后可正确点数
-- [ ] 单跳扩展在 500 万边上不退化到 O(N) 全表扫（用计数器/日志证明只读了邻接结构）
-- [ ] 写满后的 checkpoint + 重启测试通过
+- [x] 插入 100 万节点 + 500 万边，重启后可正确点数
+- [x] 单跳扩展在 500 万边上不退化到 O(N) 全表扫（用计数器/日志证明只读了邻接结构）
+- [x] 写满后的 checkpoint + 重启测试通过（重负载验收测试 `tests/scale.rs`，结果见 `docs/progress.md`）
 
 **参考**：Kùzu VLDB 论文（列存 + CSR 邻接 + 因子化执行，先看架构图）；Dgraph 的 posting list 设计文档；《Database Internals》B-Tree 章节（为索引做准备）。
 

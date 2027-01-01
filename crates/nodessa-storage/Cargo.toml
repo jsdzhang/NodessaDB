@@ -10,6 +10,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+nodessa-types = { path = "../nodessa-types" }
 
 [dev-dependencies]
 proptest.workspace = true

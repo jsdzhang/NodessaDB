@@ -40,12 +40,55 @@ fn repl_runs_create_and_match_end_to_end() {
 
     let stdout = String::from_utf8(output.stdout).expect("stdout is UTF-8");
     assert!(
-        stdout.contains("Created 1 node `Person` (node(0:0:0))"),
+        stdout.contains("Created 1 node `Person` (node(0:3:0))"),
         "{stdout}"
     );
     assert!(stdout.contains("| n.name | n.age |"), "{stdout}");
     assert!(stdout.contains("| Alice  | 30    |"), "{stdout}");
     assert!(stdout.contains("(1 row)"), "{stdout}");
+}
+
+#[test]
+fn persistent_db_survives_across_cli_processes() {
+    let dir = std::env::temp_dir().join(format!("nodessa-cli-db-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let db = dir.join("demo.nodessa");
+    let db_arg = db.to_str().expect("utf-8 temp path");
+
+    let first = run_with_stdin(
+        &["--db", db_arg],
+        "CREATE NODE TABLE Person (name STRING, age INT64, PRIMARY KEY (name))\n\
+         CREATE (n:Person {name: 'Alice', age: 30})\n\
+         .exit\n",
+    );
+    assert!(
+        first.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let first_out = String::from_utf8(first.stdout).expect("stdout is UTF-8");
+    assert!(
+        first_out.contains("Created node table `Person`"),
+        "{first_out}"
+    );
+    assert!(first_out.contains("Created 1 node `Person`"), "{first_out}");
+
+    let second = run_with_stdin(
+        &["--db", db_arg],
+        "MATCH (n:Person) RETURN n.name, n.age\n\
+         .exit\n",
+    );
+    assert!(
+        second.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let second_out = String::from_utf8(second.stdout).expect("stdout is UTF-8");
+    assert!(second_out.contains("| Alice  | 30    |"), "{second_out}");
+    assert!(second_out.contains("(1 row)"), "{second_out}");
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

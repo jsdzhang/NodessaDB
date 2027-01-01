@@ -188,6 +188,7 @@ name = "nodessa-executor"
 version = "0.0.1"
 dependencies = [
  "nodessa-parser",
+ "nodessa-storage",
  "nodessa-types",
 ]
 
@@ -207,6 +208,7 @@ version = "0.0.1"
 name = "nodessa-storage"
 version = "0.0.1"
 dependencies = [
+ "nodessa-types",
  "proptest",
  "tempfile",
 ]

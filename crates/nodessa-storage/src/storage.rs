@@ -685,6 +685,11 @@ impl Storage {
                     "cannot allocate a second meta page".into(),
                 ));
             }
+            PageType::Directory => {
+                return Err(StorageError::InvalidFormat(
+                    "the KV storage engine does not allocate directory pages".into(),
+                ));
+            }
         };
         page.set_page_lsn(lsn);
         let uncommitted = self.txn.is_some();

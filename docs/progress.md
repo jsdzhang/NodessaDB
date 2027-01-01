@@ -90,7 +90,88 @@ assert_eq!(storage.get(b"hello")?.as_deref(), Some(&b"world"[..]));
 - 已知限制：无 undo/steal、单写者、单页 FSM 容量上限、逻辑 redo 依赖幂等、checkpoint 同步阻塞；
   详见开发笔记 0002 第 7 节
 
+## 阶段 2：Catalog、行编码与持久化图数据表（2027-01-01）
+
+- 状态：完成
+- 交付：
+  - `nodessa-storage::row`：模式驱动的定长 + 变长行编码（null bitmap + 定长字段 + varint 字符串），
+    主键类型化键编码，`proptest` 往返测试
+  - `nodessa-storage::graph::GraphStore`：
+    - 持久化 Catalog（page 1 页链 schema 记录）+ 每表表头页
+    - 节点/关系堆文件（slotted 页链）；`NodeId`/`EdgeId` 物理 `(table_id, page_id, slot_id)`
+      与 10 字节磁盘编码
+    - 主键唯一性内存哈希索引（启动扫描堆重建，写事务 abort 回滚）
+    - 入/出方向哈希桶邻接存储（每关系表每方向 16,384 桶，Directory 页 + slotted 桶链）
+    - 页镜像/字节补丁 WAL + redo 恢复 + checkpoint
+  - Parser / Executor / CLI：`CREATE NODE/REL TABLE`、关系创建、`MATCH` 节点全表扫描、
+    单跳出/入路径扩展、`Session::open`、`Session::checkpoint`、CLI `--db <PATH>` 持久化
+  - 文档：ADR 0005（行编码，含为什么不是 MessagePack）、开发笔记 0003
+- 验收条目：
+
+| 条目 | 结果 |
+|---|---|
+| Catalog：系统表记录 schema/列类型/主键/table_id，随事务持久化 | 完成（page 1 Catalog 页链 + 表头页，WAL/事务回滚覆盖） |
+| 行编码：定长 + 变长字段紧凑格式，写 ADR | 完成（`row.rs`，ADR 0005） |
+| `NodeId`/`EdgeId = (table_id, page_id, slot_id)`，8–12 字节 | 完成（10 字节磁盘编码，单元测试往返） |
+| 节点表堆文件：插入、按 NodeId 取行、全表扫描 | 完成（`create_node/get_node/scan_nodes` + 跨重启测试） |
+| 边表：`(src, dst, props)` 存堆文件 | 完成（`create_edge/get_edge/scan_edges`） |
+| 邻接 v1：出边列表 + 入边列表，按方向取邻居 | 完成（`neighbors(rel, Out/In, node)`，哈希桶邻接） |
+| 主键约束检查 | 完成（重复/空主键拒绝，重启后仍拒绝，abort 回滚索引） |
+| 交付：DDL、CREATE、节点 MATCH、单跳路径 MATCH 跑通且重启数据仍在 | 完成（executor 集成测试 + CLI `--db` 跨进程测试） |
+| 插入 100 万节点 + 500 万边，重启后正确点数 | 完成，见下方重负载测试（`1,000,000` 节点 / `5,000,000` 边） |
+| 单跳扩展在 500 万边上不退化到 O(N) 全表扫（计数器/日志证明只读邻接） | 完成：全量单跳扩展 `edge_heap_rows_scanned == 0`，`adjacency_page_reads = 3,060,326`、`adjacency_entries_read = 310,146,340` |
+| 写满后的 checkpoint + 重启测试 | 完成：重负载测试最后一次 checkpoint 后重启再次校验节点/边数；小规模 graph 测试与 CLI `--db` 亦覆盖 |
+| 阶段 0 行为回归 | 完成（原有 Session/CLI 测试保留，NodeId 断言更新为物理 id） |
+
+- 验证命令：
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo test --release -p nodessa-storage --test scale -- --ignored --nocapture
+```
+
+- CLI 演示：
+
+```text
+$ cargo run -q -p nodessa-cli -- --db demo.nodessa
+nodessa> CREATE NODE TABLE Person (name STRING, age INT64, PRIMARY KEY (name))
+Created node table `Person` (table 0)
+nodessa> CREATE REL TABLE Knows (FROM Person TO Person, since INT64)
+Created rel table `Knows` (table 1)
+nodessa> CREATE (a:Person {name: 'Carol', age: 25})-[:Knows {since: 2021}]->(b:Person {name: 'Dave', age: 26})
+Created 1 edge `Knows` (edge(1:39:0))
+nodessa> MATCH (a:Person)-[r:Knows]->(b:Person) RETURN a.name, r.since, b.name
+| a.name | r.since | b.name |
+|--------|---------|--------|
+| Carol  | 2021    | Dave   |
+(1 row)
+```
+
+  注意：带内联节点的边 `CREATE` 同时创建两个端点节点，但当前只返回并打印边结果；上面的
+  EdgeId 数字取决于当前页分配顺序，仅用于展示格式。`--db` 进程退出时会 checkpoint，重启
+  `nodessa --db demo.nodessa` 后 `MATCH` 仍返回该行。
+
+- 测试结果（开发机，2026-01-01）：
+
+  - `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`：通过
+  - `cargo test --workspace`：**76 个测试通过，1 个重负载测试 ignored**（其中 `nodessa-storage`
+    单元测试 17、`tests/graph.rs` 7、`tests/scale.rs` smoke 1；`tests/crash.rs` 2000 轮约 99 秒）
+  - 重负载 `stage2_acceptance_1m_nodes_5m_edges`（`cargo test --release ... -- --ignored`）：
+    **通过，总耗时 358.16 秒（约 6 分钟）**
+    - 1,000,000 节点加载约 0.9 秒；5,000,000 边（分批 8,000 边事务 + 每 500,000 边 checkpoint）
+      加载至完成约 277 秒
+    - 重新打开并 `row_count` 校验：节点 1,000,000、边 5,000,000（累计 289 秒）
+    - 单跳扩展：单节点邻居度为 5；对全部 1M 起始节点做单跳扩展得到 5,000,000 条邻居记录，
+      `edge_heap_rows_scanned == 0`，`adjacency_page_reads = 3,060,326`，
+      `adjacency_entries_read = 310,146,340`（累计 350 秒）
+    - 最终 `checkpoint` 后再次重启校验计数通过（累计 358 秒）
+- 已知限制：暂无更新/删除（append-only 堆与邻接）、主键索引启动时 O(N) 重建、邻接固定
+  16,384 桶且每关系表固定 34 个目录页（小库浪费、超大库桶链变长）、事务 no-steal 单事务
+  dirty 页受 pool 限制、页镜像/补丁 WAL 提交开销较大；详见开发笔记 0003 第 7 节
+
 ## 下一步
 
-- 阶段 2：Catalog、行编码、节点表/边表堆文件、邻接存储 v1、主键约束，把 `nodessa-storage`
-  接入 `Session` 与 CLI，使数据真正落盘并重启可读
+- 阶段 3：Cypher 前端（更完整的 Lexer/AST/Parser、Pratt 表达式、行列号错误 snippet、
+  语法文档 `docs/grammar.md`、脚本测试运行器）

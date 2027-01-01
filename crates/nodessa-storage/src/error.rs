@@ -17,6 +17,8 @@ pub enum StorageError {
     TransactionActive,
     NoActiveTransaction,
     Wal(String),
+    Graph(String),
+    RowEncoding(String),
 }
 
 impl fmt::Display for StorageError {
@@ -35,6 +37,8 @@ impl fmt::Display for StorageError {
             Self::TransactionActive => write!(f, "a transaction is already active"),
             Self::NoActiveTransaction => write!(f, "no transaction is active"),
             Self::Wal(msg) => write!(f, "WAL error: {msg}"),
+            Self::Graph(msg) => write!(f, "graph storage error: {msg}"),
+            Self::RowEncoding(msg) => write!(f, "row encoding error: {msg}"),
         }
     }
 }

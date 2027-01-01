@@ -33,6 +33,9 @@ const SLOT_SIZE: usize = 4;
 const MAX_SLOTS: usize = (PAGE_SIZE - PAGE_HEADER_SIZE) / SLOT_SIZE;
 const FSM_ENTRY_SIZE: usize = 6;
 const FSM_CAPACITY: usize = (PAGE_SIZE - PAGE_HEADER_SIZE) / FSM_ENTRY_SIZE;
+const DIRECTORY_ENTRY_SIZE: usize = 4;
+/// Number of `u32` entries that fit in one directory page.
+pub const DIRECTORY_CAPACITY: usize = (PAGE_SIZE - PAGE_HEADER_SIZE) / DIRECTORY_ENTRY_SIZE;
 
 /// Kind of page stored in a 4 KB page frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +44,7 @@ pub enum PageType {
     Meta = 1,
     Slotted = 2,
     FreeSpaceMap = 3,
+    Directory = 4,
 }
 
 impl PageType {
@@ -49,6 +53,7 @@ impl PageType {
             1 => Some(Self::Meta),
             2 => Some(Self::Slotted),
             3 => Some(Self::FreeSpaceMap),
+            4 => Some(Self::Directory),
             _ => None,
         }
     }
@@ -306,9 +311,15 @@ impl Page {
         read_u32(&self.data, OFF_NEXT_PAGE)
     }
 
+    /// Sets the next page id without resealing. Used by the graph layer, which
+    /// seals each modified page once at commit.
+    pub(crate) fn set_next_page_unsealed(&mut self, next: u32) {
+        write_u32(&mut self.data, OFF_NEXT_PAGE, next);
+    }
+
     /// Sets the next page id in the page chain and reseals the page.
     pub fn set_next_page(&mut self, next: u32) {
-        write_u32(&mut self.data, OFF_NEXT_PAGE, next);
+        self.set_next_page_unsealed(next);
         self.seal();
     }
 
@@ -396,8 +407,8 @@ impl Page {
         Ok(())
     }
 
-    /// Inserts a variable-length record, reusing a deleted slot if possible.
-    pub fn insert_record(&mut self, bytes: &[u8]) -> Result<u16, StorageError> {
+    /// Inserts a variable-length record without resealing the checksum.
+    pub(crate) fn insert_record_unsealed(&mut self, bytes: &[u8]) -> Result<u16, StorageError> {
         self.expect_slotted()?;
         if bytes.len() > u16::MAX as usize {
             return Err(StorageError::RecordTooLarge);
@@ -437,13 +448,52 @@ impl Page {
             }
         };
         self.set_slot_entry(slot, record_offset as u16, len);
+        Ok(slot)
+    }
+
+    /// Inserts a variable-length record, reusing a deleted slot if possible.
+    pub fn insert_record(&mut self, bytes: &[u8]) -> Result<u16, StorageError> {
+        let slot = self.insert_record_unsealed(bytes)?;
         self.seal();
         Ok(slot)
     }
 
-    /// Deletes the record in `slot`, leaving a hole to be reclaimed by
-    /// compaction.
-    pub fn delete_record(&mut self, slot: u16) -> Result<(), StorageError> {
+    /// Fast path for append-only pages (heap pages, adjacency bucket pages,
+    /// catalog pages): no slot is ever deleted, so the last slot points to the
+    /// lowest live record offset. Returns `PageFull` without modifying the
+    /// page when the record does not fit; never compacts.
+    pub(crate) fn append_record_unsealed(&mut self, bytes: &[u8]) -> Result<u16, StorageError> {
+        self.expect_slotted()?;
+        if bytes.len() > u16::MAX as usize {
+            return Err(StorageError::RecordTooLarge);
+        }
+        let count = self.slot_count();
+        if count as usize >= MAX_SLOTS {
+            return Err(StorageError::PageFull);
+        }
+        let new_count = count as usize + 1;
+        let slots_end = PAGE_HEADER_SIZE + new_count * SLOT_SIZE;
+        let free_end = if count == 0 {
+            PAGE_SIZE
+        } else {
+            self.slot_entry(count - 1).0 as usize
+        };
+        if free_end < slots_end || free_end - slots_end < bytes.len() {
+            return Err(StorageError::PageFull);
+        }
+        let record_offset = free_end - bytes.len();
+        self.data[record_offset..free_end].copy_from_slice(bytes);
+        self.set_slot_entry(
+            count,
+            record_offset as u16,
+            u16::try_from(bytes.len()).expect("checked above"),
+        );
+        self.set_header_count(count + 1);
+        Ok(count)
+    }
+
+    /// Deletes the record in `slot` without resealing the checksum.
+    pub(crate) fn delete_record_unsealed(&mut self, slot: u16) -> Result<(), StorageError> {
         self.expect_slotted()?;
         if slot >= self.slot_count() {
             return Err(StorageError::SlotNotFound);
@@ -453,6 +503,13 @@ impl Page {
             return Err(StorageError::SlotNotFound);
         }
         self.set_slot_entry(slot, 0, 0);
+        Ok(())
+    }
+
+    /// Deletes the record in `slot`, leaving a hole to be reclaimed by
+    /// compaction.
+    pub fn delete_record(&mut self, slot: u16) -> Result<(), StorageError> {
+        self.delete_record_unsealed(slot)?;
         self.seal();
         Ok(())
     }
@@ -554,6 +611,74 @@ impl Page {
             }
         }
         result
+    }
+
+    // ---- Directory page --------------------------------------------------
+
+    /// Creates an empty directory page (an array of `u32` values).
+    pub fn new_directory(page_id: u32) -> Self {
+        Self::new(PageType::Directory, page_id)
+    }
+
+    fn expect_directory(&self) -> Result<(), StorageError> {
+        if self.page_type() != PageType::Directory {
+            return Err(StorageError::CorruptPage {
+                page_id: self.page_id(),
+                reason: "expected a directory page",
+            });
+        }
+        Ok(())
+    }
+
+    fn directory_offset(index: usize) -> usize {
+        PAGE_HEADER_SIZE + index * DIRECTORY_ENTRY_SIZE
+    }
+
+    /// Reads a directory entry.
+    pub fn directory_get(&self, index: usize) -> Option<u32> {
+        self.expect_directory().ok()?;
+        if index >= DIRECTORY_CAPACITY {
+            return None;
+        }
+        Some(read_u32(&self.data, Self::directory_offset(index)))
+    }
+
+    /// Writes a directory entry without resealing.
+    pub(crate) fn directory_set_unsealed(
+        &mut self,
+        index: usize,
+        value: u32,
+    ) -> Result<(), StorageError> {
+        self.expect_directory()?;
+        if index >= DIRECTORY_CAPACITY {
+            return Err(StorageError::InvalidFormat(format!(
+                "directory index {index} out of range"
+            )));
+        }
+        write_u32(&mut self.data, Self::directory_offset(index), value);
+        Ok(())
+    }
+
+    /// Writes a directory entry and reseals the page.
+    pub fn directory_set(&mut self, index: usize, value: u32) -> Result<(), StorageError> {
+        self.directory_set_unsealed(index, value)?;
+        self.seal();
+        Ok(())
+    }
+
+    /// Applies a raw byte patch near the end of recovery replay. The complete
+    /// sequence of patches for a record restores a valid sealed page.
+    pub(crate) fn apply_patch(&mut self, offset: usize, bytes: &[u8]) -> Result<(), StorageError> {
+        let end = offset
+            .checked_add(bytes.len())
+            .ok_or_else(|| StorageError::InvalidFormat("patch offset overflow".into()))?;
+        if end > PAGE_SIZE {
+            return Err(StorageError::InvalidFormat(format!(
+                "patch [{offset}..{end}) is out of page bounds"
+            )));
+        }
+        self.data[offset..end].copy_from_slice(bytes);
+        Ok(())
     }
 }
 
